@@ -12,7 +12,7 @@ namespace {
 const int CATEGORY_COUNT      = 5;
 const int BOOKS_PER_CATEGORY  = 10;
 const int READER_COUNT        = 20;
-const int LOAN_COUNT          = 30;
+const int LOAN_COUNT          = 30;   // tong so phieu muon mau
 const int FIRST_READER_NUMBER = 1001;
 
 const char* const CATEGORIES[CATEGORY_COUNT] = {"CNTT", "Van hoc", "Kinh te", "Khoa hoc", "Ngoai ngu"};
@@ -81,14 +81,25 @@ void addSampleReaders(Library& lib) {
     }
 }
 
-// Ngay muon cach nhau 2 ngay, bat dau 01/10/2026
+// 30 phieu muon, ngay muon cach nhau 2 ngay tu 01/10/2026.
+// 20 phieu dau da tra (5 phieu tra tre -> co tien phat), 10 phieu sau con dang muon,
+// trong do vai phieu da qua han tinh tu thang 12/2026 -> co du lieu demo "phieu qua han".
 void addSampleLoans(Library& lib) {
     const Date firstDay = {1, 10, 2026};
+    const int RETURNED_LOANS = 20;
     for (int i = 0; i < LOAN_COUNT; ++i) {
         std::string loanId;
-        lib.addLoan(sampleCmnd((i * 7) % READER_COUNT),
-                    sampleIsbn(i % CATEGORY_COUNT, (i * 3) % BOOKS_PER_CATEGORY),
-                    addDays(firstDay, i * 2), Config::DEFAULT_LOAN_DAYS, loanId);
+        Date borrowDate = addDays(firstDay, i * 2);
+        LoanError error = lib.borrowBook(sampleCmnd((i * 7) % READER_COUNT),
+                                         sampleIsbn(i % CATEGORY_COUNT, (i * 3) % BOOKS_PER_CATEGORY),
+                                         borrowDate, loanId);
+        if (error != LoanError::None || i >= RETURNED_LOANS) continue;
+
+        const LoanSlip* slip = lib.findLoan(loanId);
+        bool late = i % 4 == 0;
+        Date returnDate = late ? addDays(slip->dueDate, 3) : addDays(borrowDate, 7);
+        long fine = 0;
+        lib.returnBook(loanId, returnDate, fine);
     }
 }
 

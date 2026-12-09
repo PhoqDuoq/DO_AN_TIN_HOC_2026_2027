@@ -1,4 +1,4 @@
-// test_week5.cpp - Kiem thu tu dong tuan 5: LinkedList, DynamicArray, Date, File I/O, Library
+// test_week5.cpp - Kiem thu tu dong tuan 5 + 6 + Trie: LinkedList, DynamicArray, Date, File I/O, Library
 #include <iostream>
 #include <cstring>
 #include <string>
@@ -9,6 +9,10 @@
 #include "Library.h"
 #include "SampleData.h"
 #include "InputUtils.h"
+#include "Trie.h"
+#include "Config.h"
+#include "StringUtils.h"
+#include "TrieBenchmark.h"
 
 static int passed = 0, failed = 0;
 #define CHECK(cond) do { \
@@ -97,6 +101,16 @@ void testFileIO() {
     std::remove("tests/test_log.txt");
 }
 
+static Reader makeReader(const char* cmnd, int card) {
+    Reader r = makeEmpty<Reader>();
+    std::strcpy(r.cmnd, cmnd);
+    std::strcpy(r.fullName, "Doc gia test");
+    std::strcpy(r.email, "a@b.com");
+    std::strcpy(r.phone, "0900000000");
+    r.cardType = card;
+    return r;
+}
+
 void testLibrary() {
     std::cout << "[Library - them/xoa/luu/doc lai]\n";
     Library lib("tests");
@@ -104,13 +118,13 @@ void testLibrary() {
     CHECK(lib.books().size() == 50);
     CHECK(lib.readers().size() == 20);
     CHECK(lib.loans().size() == 30);
-    CHECK(lib.history().size() == 30);
+    CHECK(lib.history().size() == 50);   // 30 lan muon + 20 lan tra
+    CHECK(lib.loans().countIf([](const LoanSlip& s) { return s.status == LOAN_BORROWING; }) == 10);
+    CHECK(lib.loans().countIf([](const LoanSlip& s) { return s.fine > 0; }) == 5);
     CHECK(!lib.addBook(makeBook("978-604-01001", "Trung", "CNTT", 1)));   // trung ISBN
 
     std::string id;
-    CHECK(lib.addLoan("khong-co", "978-604-01001", D(1, 11, 2026), 14, id) == LoanError::ReaderNotFound);
-    CHECK(lib.addLoan("079204001001", "khong-co", D(1, 11, 2026), 14, id) == LoanError::BookNotFound);
-    CHECK(lib.addLoan("079204001001", "978-604-01002", D(1, 11, 2026), 14, id) == LoanError::None);
+    CHECK(lib.borrowBook("079204001006", "978-604-01002", D(1, 12, 2026), id) == LoanError::None);
     CHECK(id == "PM00031");
     CHECK(lib.removeBook("978-604-01002") == RemoveResult::InUse);   // dang co nguoi muon
     CHECK(lib.removeLoan("PM00031"));
@@ -124,11 +138,66 @@ void testLibrary() {
     const Book* b = lib2.findBook("978-604-01001");
     CHECK(b && std::strcmp(b->title, "Lap trinh C++") == 0);
     CHECK(lib2.findReader("079204001020") != nullptr);
-    CHECK(lib2.addLoan("079204001005", "978-604-05010", D(2, 11, 2026), 14, id) == LoanError::None);
-    CHECK(id == "PM00032");   // khong cap lai ma PM00031 da xoa (van con trong lich su)
+    CHECK(lib2.borrowBook("079204001002", "978-604-05010", D(2, 12, 2026), id) == LoanError::HasOverdue);
+    CHECK(lib2.borrowBook("079204001005", "978-604-05010", D(2, 12, 2026), id) == LoanError::None);
+    CHECK(id == "PM00032");   // khong cap lai ma PM00031 da huy (van con trong lich su)
 
     const char* files[] = {"books.dat", "readers.dat", "loans.dat", "history.dat", "log.txt"};
     for (const char* f : files) std::remove((std::string("tests/") + f).c_str());
+}
+
+void testBorrowReturn() {
+    std::cout << "[Muon - tra sach (tuan 6)]\n";
+    Library lib("tests");
+    lib.addBook(makeBook("B1", "Sach 1", "CNTT", 1));
+    lib.addBook(makeBook("B2", "Sach 2", "CNTT", 5));
+    lib.addBook(makeBook("B3", "Sach 3", "Van hoc", 5));
+    lib.addBook(makeBook("B4", "Sach 4", "Van hoc", 5));
+    lib.addReader(makeReader("R1", CARD_STUDENT));   // toi da 3 cuon, 14 ngay
+    lib.addReader(makeReader("R2", CARD_NORMAL));    // toi da 5 cuon, 21 ngay
+
+    std::string id;
+    Date d0 = D(1, 11, 2026);
+    CHECK(lib.borrowBook("R9", "B1", d0, id) == LoanError::ReaderNotFound);
+    CHECK(lib.borrowBook("R1", "B9", d0, id) == LoanError::BookNotFound);
+
+    CHECK(lib.borrowBook("R1", "B1", d0, id) == LoanError::None);
+    CHECK(id == "PM00001");
+    CHECK(lib.findLoan(id)->dueDate.day == 15);                   // the SV: 14 ngay
+    CHECK(lib.findBook("B1")->available == 0 && lib.findReader("R1")->currentLoans == 1);
+    CHECK(lib.borrowBook("R2", "B1", d0, id) == LoanError::OutOfStock);
+
+    CHECK(lib.borrowBook("R1", "B2", d0, id) == LoanError::None);
+    CHECK(lib.borrowBook("R1", "B2", d0, id) == LoanError::AlreadyBorrowing);
+    CHECK(lib.borrowBook("R1", "B3", d0, id) == LoanError::None);
+    CHECK(lib.borrowBook("R1", "B4", d0, id) == LoanError::LimitReached);   // the SV toi da 3
+
+    CHECK(lib.borrowBook("R2", "B4", d0, id) == LoanError::None);
+    CHECK(lib.findLoan(id)->dueDate.day == 22);                   // the thuong: 21 ngay
+
+    long fine = -1;
+    CHECK(lib.returnBook("PM00002", D(15, 11, 2026), fine) == LoanError::None);   // dung han
+    CHECK(fine == 0);
+    CHECK(lib.returnBook("PM00002", D(16, 11, 2026), fine) == LoanError::AlreadyReturned);
+    CHECK(lib.returnBook("PM99999", D(16, 11, 2026), fine) == LoanError::LoanNotFound);
+    CHECK(lib.returnBook("PM00001", D(31, 10, 2026), fine) == LoanError::InvalidDate);
+
+    // 20/11: R1 con PM00001, PM00003 qua han -> khong duoc muon them
+    CHECK(lib.hasOverdue("R1", D(20, 11, 2026)));
+    CHECK(lib.borrowBook("R1", "B4", D(20, 11, 2026), id) == LoanError::HasOverdue);
+
+    CHECK(lib.returnBook("PM00001", D(20, 11, 2026), fine) == LoanError::None);
+    CHECK(fine == 5 * Config::FINE_PER_DAY);                      // tre 5 ngay
+    CHECK(lib.findBook("B1")->available == 1);
+    CHECK(lib.returnBook("PM00003", addDays(D(15, 11, 2026), 100), fine) == LoanError::None);
+    CHECK(fine == Config::FINE_MAX);                              // cham tran
+    CHECK(lib.findReader("R1")->currentLoans == 0 && lib.findReader("R1")->totalLoans == 3);
+    CHECK(lib.history().size() == 7);                             // 4 muon + 3 tra
+    CHECK(lib.history()[6].fine == Config::FINE_MAX);
+
+    CHECK(calculateFine(D(10, 1, 2027), D(9, 1, 2027)) == 0);     // tra som
+    CHECK(calculateFine(D(28, 2, 2028), D(1, 3, 2028)) == 2 * Config::FINE_PER_DAY);   // nam nhuan
+    std::remove("tests/log.txt");
 }
 
 void testValidation() {
@@ -142,13 +211,88 @@ void testValidation() {
     CHECK(!isValidPhone("09012345a7"));
 }
 
+void testTrie() {
+    std::cout << "[Trie]\n";
+    Trie t;
+    CHECK(t.wordCount() == 0 && t.nodeCount() == 1);
+    t.insert("Lap trinh C++", "B1");
+    t.insert("Lap trinh Python", "B2");
+    t.insert("Lao Hac", "B3");
+    t.insert("lap trinh c++", "B4");               // trung ten (khac hoa/thuong) -> cung nut
+    CHECK(t.wordCount() == 4);
+    CHECK(t.countPrefix("la") == 4);
+    CHECK(t.countPrefix("LAP") == 3);               // khong phan biet hoa thuong
+    CHECK(t.countPrefix("lap trinh p") == 1);
+    CHECK(t.countPrefix("x") == 0);
+    const DynamicArray<std::string>* exact = t.findExact("Lap trinh C++");
+    CHECK(exact && exact->size() == 2);
+    CHECK(t.findExact("Lap trinh") == nullptr);    // chi la tien to, khong phai ten
+
+    DynamicArray<std::string> out;
+    t.collectByPrefix("la", 0, out);
+    CHECK(out.size() == 4);
+    CHECK(out[0] == "B3");                          // "lao" < "lap" theo bang chu cai
+    t.collectByPrefix("la", 2, out);
+    CHECK(out.size() == 2);                         // gioi han so goi y
+    t.collectByPrefix("zz", 0, out);
+    CHECK(out.empty());
+
+    size_t nodesBefore = t.nodeCount();
+    CHECK(t.remove("Lap trinh Python", "B2"));
+    CHECK(t.nodeCount() == nodesBefore - 6);        // cat "python" (6 nut chi thuoc ten nay)
+    CHECK(!t.remove("Lap trinh Python", "B2"));
+    CHECK(!t.remove("Lap trinh C++", "B9"));        // dung ten, sai ISBN
+    CHECK(t.countPrefix("lap") == 2);
+    CHECK(t.remove("Lap trinh C++", "B1") && t.remove("Lap trinh C++", "B4") && t.remove("Lao Hac", "B3"));
+    CHECK(t.wordCount() == 0 && t.nodeCount() == 1);   // xoa het -> chi con goc
+
+    CHECK(Trie::normalize("C++ & Java!") == "c++  java");
+}
+
+void testLibraryTrie() {
+    std::cout << "[Library + Trie]\n";
+    Library lib("tests");
+    generateSampleData(lib);
+    DynamicArray<std::string> isbns;
+    CHECK(lib.searchTitlePrefix("kinh te", 0, isbns) == 3);   // vi mo, vi mo nang cao, luong
+    CHECK(isbns.size() == 3);
+    CHECK(lib.searchTitlePrefix("tieng", 3, isbns) == 5 && isbns.size() == 3);
+
+    Book b = *lib.findBook("978-604-01001");
+    std::strcpy(b.title, "Ky thuat lap trinh");
+    CHECK(lib.updateBook(b));
+    CHECK(lib.searchTitlePrefix("lap trinh c", 0, isbns) == 0);   // ten cu da bi go
+    CHECK(lib.searchTitlePrefix("ky thuat", 0, isbns) == 1);
+
+    lib.addBook(makeBook("NEW-1", "Lap trinh Java", "CNTT", 1));
+    CHECK(lib.searchTitlePrefix("lap trinh", 0, isbns) == 2);     // Python + Java
+    CHECK(lib.removeBook("NEW-1") == RemoveResult::Ok);
+    CHECK(lib.searchTitlePrefix("lap trinh", 0, isbns) == 1);
+
+    // Sau khi luu va doc lai, chi muc Trie duoc dung lai tu danh sach sach
+    CHECK(lib.save().allOk(false));
+    Library lib2("tests");
+    lib2.load();
+    CHECK(lib2.titleIndex().wordCount() == 50);
+    CHECK(lib2.searchTitlePrefix("ky thuat", 0, isbns) == 1);
+
+    BenchmarkResult r = runTrieBenchmark(2000, 200);
+    CHECK(r.sameResults);                                          // Trie va tuan tu cung ket qua
+
+    const char* files[] = {"books.dat", "readers.dat", "loans.dat", "history.dat", "log.txt"};
+    for (const char* f : files) std::remove((std::string("tests/") + f).c_str());
+}
+
 int main() {
     testLinkedList();
     testDynamicArray();
     testDate();
     testFileIO();
     testLibrary();
+    testBorrowReturn();
     testValidation();
+    testTrie();
+    testLibraryTrie();
     std::cout << "\nKet qua: " << passed << " dat, " << failed << " loi\n";
     return failed == 0 ? 0 : 1;
 }

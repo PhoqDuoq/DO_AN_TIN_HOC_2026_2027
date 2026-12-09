@@ -10,3 +10,6 @@ data/backup/*
 !data/backup/.gitkeep
 tests/*.dat
 tests/*.txt
+
+# Cau hinh rieng cua tung may (VS Code)
+.vscode/
