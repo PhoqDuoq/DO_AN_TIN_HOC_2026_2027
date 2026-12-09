@@ -9,4 +9,4 @@
 | **7** | [ ] Graph &nbsp; [ ] BFS/DFS gợi ý sách &nbsp; [ ] Thống kê top 10 | 
 | **8** | [ ] Cấu trúc dữ liệu Trie &nbsp; [ ] Tích hợp hệ thống &nbsp; [ ] Demo | 
 | **9** | [ ] Unit test toàn diện &nbsp; [ ] Bảng so sánh CTDL &nbsp; [ ] User manual | 
-| **10**| [ ] Báo cáo  &nbsp; [ ] Video demo &nbsp; [ ] Slide &nbsp; [ ] Nộp + Ký  | 
+| **10**| [ ] Báo cáo  &nbsp; [ ] Video demo &nbsp; [ ] Slide &nbsp; [ ] Nộp + Ký  |
