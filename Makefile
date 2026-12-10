@@ -1,18 +1,10 @@
-CXX      = g++
-CXXFLAGS = -std=c++11 -Wall -Wextra -Iinclude
+all:
+	$(MAKE) -C LibraryManagement all
 
-SRC = src/Date.cpp src/FileIO.cpp src/InputUtils.cpp src/Library.cpp src/SampleData.cpp
-
-all: library
-
-library: $(SRC) src/Menu.cpp src/main.cpp
-	$(CXX) $(CXXFLAGS) $^ -o $@
-
-test: tests/test_week5.cpp $(SRC)
-	$(CXX) $(CXXFLAGS) $^ -o run_tests
-	./run_tests
+test:
+	$(MAKE) -C LibraryManagement test
 
 clean:
-	rm -f library run_tests library.exe run_tests.exe
+	$(MAKE) -C LibraryManagement clean
 
 .PHONY: all test clean
