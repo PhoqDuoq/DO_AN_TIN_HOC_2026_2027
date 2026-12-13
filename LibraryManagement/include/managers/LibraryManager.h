@@ -5,6 +5,11 @@
 #include "AVLTree.h"
 #include "BSTree.h"
 #include "ReaderHashTable.h"
+#include "FileManager.h"
+#include "BorrowLinkedList.h"
+#include "BorrowRecord.h"
+#include "TransactionArray.h"
+#include "BookGraph.h"
 #include <string>
 #include <vector>
 
@@ -91,6 +96,16 @@ public:
     size_t getTotalReaders() const { return readerTable.size(); }
     void displayReaders() const { readerTable.displayAll(); }
     void compareReaderSearch(const string& cmnd) const;
+    bool restorePreviousData();
+    bool removeBorrowRecord(int borrowId);
+    bool borrowBook(int borrowId, const string& isbn, const string& cmnd,
+                    const string& borrowDate, const string& dueDate, string& errorMsg);
+    bool returnBook(int borrowId, const string& returnDate, long long& fineAmount, string& errorMsg);
+    vector<BorrowRecord> getBorrowRecords() const { return borrowRecords.toVector(); }
+    vector<Transaction> getTransactionHistory() const { return transactionHistory.getTransactions(); }
+    vector<Book> recommendBooksBFS(const string& isbn, size_t limit = 10) const;
+    vector<Book> recommendBooksDFS(const string& isbn, size_t limit = 10) const;
+    void displayTop10Statistics() const;
 
     /**
      * @brief Lấy tổng số sách hiện có trong hệ thống
@@ -112,6 +127,22 @@ private:
     AVLTree avlTree; // Cấu trúc chính: AVL quản lý theo ISBN
     BSTree bstTree;  // Cấu trúc phụ: BST sắp xếp danh mục theo Tên
     ReaderHashTable readerTable;
+    BorrowLinkedList borrowRecords;
+    TransactionArray transactionHistory;
+    FileManager fileManager;
+    string bookDataPath;
+    string authorDataPath;
+    string borrowDataPath;
+    string transactionsDataPath;
+    int nextTransactionId;
+    void recordTransaction(const string& type, const string& description);
+    bool addBorrowRecord(const BorrowRecord& record);
+    bool saveBorrowRecords();
+    bool setBookQuantity(const string& isbn, int quantity);
+    void handleBorrowBook();
+    void handleReturnBook();
+    void displayBorrowRecords(bool activeOnly) const;
+    void handleBookRecommendations(bool useDFS);
 
     // Các hàm phục vụ Console UI
     void showMenu() const;
@@ -123,6 +154,8 @@ private:
     void handleDisplayByTitle();
     void handleCheckAVLBalance();
     void handleReaderMenu();
+    void loadData();
+    bool saveData();
 
     // Các hàm hỗ trợ nhập liệu an toàn từ bàn phím
     static string inputString(const string& prompt, bool allowEmpty = false);

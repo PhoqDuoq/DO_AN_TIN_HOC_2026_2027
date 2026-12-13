@@ -1,0 +1,11 @@
+BOOK|978-604-1-00001-1|ABC|Phong|SGK|2022|200
+BOOK|SACH-001|Lap trinh C++ co ban|Nguyen Van An|Cong nghe thong tin|2023|5
+BOOK|SACH-002|Cau truc du lieu|Tran Minh Anh|Cong nghe thong tin|2024|4
+BOOK|SACH-003|Co so du lieu|Le Gia Bao|Cong nghe thong tin|2022|6
+BOOK|SACH-004|Mang may tinh|Pham Thu Ha|Cong nghe thong tin|2021|3
+BOOK|SACH-005|He dieu hanh|Vo Quoc Huy|Cong nghe thong tin|2020|5
+BOOK|SACH-006|Lap trinh huong doi tuong|Hoang My Linh|Cong nghe thong tin|2023|4
+BOOK|SACH-007|Tri tue nhan tao|Dang Thanh Nam|Cong nghe thong tin|2025|3
+BOOK|SACH-008|Phan tich thiet ke he thong|Bui Ngoc Phuc|Cong nghe thong tin|2022|4
+BOOK|SACH-009|An toan thong tin|Do Khanh Vy|Cong nghe thong tin|2024|5
+BOOK|SACH-010|Phat trien ung dung web|Nguyen Hoang Yen|Cong nghe thong tin|2025|6
