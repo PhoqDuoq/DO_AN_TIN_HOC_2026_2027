@@ -9,7 +9,7 @@
 using namespace std;
 
 /**
- * @brief Cấu trúc nút cây AVL theo Design.pdf (Chương 4, mục 4.4.1)
+ * @brief Cấu trúc nút cây AVL 
  * Lưu trữ thông tin sách, chiều cao và con trỏ cây con trái/phải.
  */
 struct AVLNode {

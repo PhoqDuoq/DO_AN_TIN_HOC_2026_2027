@@ -3,10 +3,85 @@
 #include <limits>
 #include <sstream>
 #include <chrono>
+#include <fstream>
+#include <ctime>
+#include <algorithm>
+#include <map>
 
 using namespace std;
 
-LibraryManager::LibraryManager() {}
+namespace {
+vector<string> splitRecord(const string& line) {
+    vector<string> fields;
+    string field;
+    stringstream stream(line);
+    while (getline(stream, field, '|')) fields.push_back(field);
+    if (!line.empty() && line[line.size() - 1] == '|') fields.push_back("");
+    return fields;
+}
+
+bool dateToDays(const string& value, long long& days) {
+    if (value.size() != 10 || value[4] != '-' || value[7] != '-') return false;
+    for (size_t i = 0; i < value.size(); ++i)
+        if (i != 4 && i != 7 && (value[i] < '0' || value[i] > '9')) return false;
+    int year = stoi(value.substr(0, 4));
+    int month = stoi(value.substr(5, 2));
+    int day = stoi(value.substr(8, 2));
+    if (year < 1 || month < 1 || month > 12) return false;
+    static const int monthDays[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    int maxDay = monthDays[month - 1];
+    bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    if (month == 2 && leap) ++maxDay;
+    if (day < 1 || day > maxDay) return false;
+    int adjustedYear = year - (month <= 2);
+    int era = (adjustedYear >= 0 ? adjustedYear : adjustedYear - 399) / 400;
+    unsigned yearOfEra = static_cast<unsigned>(adjustedYear - era * 400);
+    unsigned adjustedMonth = static_cast<unsigned>(month + (month > 2 ? -3 : 9));
+    unsigned dayOfYear = (153 * adjustedMonth + 2) / 5 + static_cast<unsigned>(day - 1);
+    unsigned dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
+    days = static_cast<long long>(era) * 146097 + dayOfEra;
+    return true;
+}
+
+string todayString() {
+    time_t now = time(nullptr);
+    tm* local = localtime(&now);
+    char value[16] = {0};
+    if (local) strftime(value, sizeof(value), "%Y-%m-%d", local);
+    return value;
+}
+}
+
+LibraryManager::LibraryManager()
+    : bookDataPath("LibraryManagement/data/books.dat"),
+      authorDataPath("LibraryManagement/data/readers.dat"),
+      borrowDataPath("LibraryManagement/data/borrows.dat"),
+      transactionsDataPath("LibraryManagement/data/transactions.dat"),
+      nextTransactionId(1) {
+    ifstream rootData(bookDataPath.c_str());
+    if (!rootData.good()) {
+        ifstream rootLegacy("LibraryManagement/data/book_data.txt");
+        ifstream rootReadersLegacy("LibraryManagement/data/author_data.txt");
+        if (rootLegacy.good() || rootReadersLegacy.good()) {
+            // Keep the project-root data location when only the legacy text files exist.
+        } else {
+        bookDataPath = "data/books.dat";
+        authorDataPath = "data/readers.dat";
+        ifstream localData(bookDataPath.c_str());
+        if (!localData.good()) {
+            ifstream localLegacy("data/book_data.txt");
+            ifstream localReadersLegacy("data/author_data.txt");
+            if (!localLegacy.good() && !localReadersLegacy.good()) {
+            bookDataPath = "LibraryManagement/data/books.dat";
+            authorDataPath = "LibraryManagement/data/readers.dat";
+            }
+        }
+        }
+    }
+    borrowDataPath = bookDataPath.substr(0, bookDataPath.find_last_of("/\\") + 1) + "borrows.dat";
+    transactionsDataPath = bookDataPath.substr(0, bookDataPath.find_last_of("/\\") + 1) + "transactions.dat";
+    loadData();
+}
 
 LibraryManager::~LibraryManager() {
     clear();
@@ -16,6 +91,227 @@ void LibraryManager::clear() {
     avlTree.clear();
     bstTree.clear();
     readerTable.clear();
+    borrowRecords.clear();
+    transactionHistory.clear();
+    nextTransactionId = 1;
+}
+
+void LibraryManager::loadData() {
+    clear();
+    vector<Book> books;
+    vector<Reader> readers;
+    bool migrated = false;
+    if (!fileManager.loadBooksBinary(bookDataPath, books)) {
+        vector<string> rows;
+        string legacyPath = bookDataPath.substr(0, bookDataPath.find_last_of("/\\") + 1) + "book_data.txt";
+        if (fileManager.loadSnapshot(legacyPath, rows)) {
+            for (size_t i = 0; i < rows.size(); ++i) {
+                vector<string> f = splitRecord(rows[i]);
+                try {
+                    if (f.size() == 7 && f[0] == "BOOK")
+                        books.push_back(Book(f[1], f[2], f[3], f[4], stoi(f[5]), stoi(f[6])));
+                } catch (...) {}
+            }
+            migrated = !rows.empty();
+        }
+    }
+    if (!fileManager.loadReadersBinary(authorDataPath, readers)) {
+        vector<string> rows;
+        string legacyPath = authorDataPath.substr(0, authorDataPath.find_last_of("/\\") + 1) + "author_data.txt";
+        if (fileManager.loadSnapshot(legacyPath, rows)) {
+            for (size_t i = 0; i < rows.size(); ++i) {
+                vector<string> f = splitRecord(rows[i]);
+                if (f.size() == 6 && f[0] == "READER") {
+                    Reader reader; reader.CMND = f[1]; reader.fullName = f[2];
+                    reader.email = f[3]; reader.phone = f[4]; reader.cardType = f[5];
+                    readers.push_back(reader);
+                }
+            }
+            migrated = migrated || !rows.empty();
+        }
+    }
+    for (size_t i = 0; i < books.size(); ++i) {
+        string error;
+        if (books[i].isValid(&error) && avlTree.insert(books[i])) bstTree.insert(books[i]);
+    }
+    for (size_t i = 0; i < readers.size(); ++i) readerTable.insert(readers[i]);
+    vector<BorrowRecord> savedBorrows;
+    if (fileManager.loadBorrowsBinary(borrowDataPath, savedBorrows)) {
+        for (size_t i = 0; i < savedBorrows.size(); ++i) {
+            const BorrowRecord& record = savedBorrows[i];
+            if (record.getBorrowId() <= 0 || borrowRecords.find(record.getBorrowId())) continue;
+            if (!record.getBookISBN().empty() && !avlTree.search(record.getBookISBN())) continue;
+            if (!record.getReaderCMND().empty() && !readerTable.find(record.getReaderCMND())) continue;
+            borrowRecords.pushBack(new BorrowRecord(record));
+        }
+    }
+    vector<Transaction> savedTransactions;
+    if (fileManager.loadTransactionsBinary(transactionsDataPath, savedTransactions)) {
+        for (size_t i = 0; i < savedTransactions.size(); ++i) {
+            transactionHistory.addTransaction(savedTransactions[i]);
+            if (savedTransactions[i].id >= nextTransactionId)
+                nextTransactionId = savedTransactions[i].id + 1;
+        }
+    }
+    if (books.empty() && readers.empty() && !migrated)
+        cout << "[!] Khong doc duoc du lieu sach/doc gia tu cac file .dat hoac .txt cu.\n";
+    if (migrated && !saveData()) cout << "[!] Khong the chuyen du lieu cu sang file nhi phan.\n";
+}
+
+bool LibraryManager::saveData() {
+    vector<Book> books = avlTree.toVector();
+    vector<Reader> readers = readerTable.toVector();
+    bool booksSaved = fileManager.saveBooksBinary(bookDataPath, books);
+    bool readersSaved = fileManager.saveReadersBinary(authorDataPath, readers);
+    return booksSaved && readersSaved;
+}
+
+void LibraryManager::recordTransaction(const string& type, const string& description) {
+    Transaction transaction;
+    transaction.id = nextTransactionId++;
+    transaction.type = type;
+    transaction.description = description;
+    time_t now = time(nullptr);
+    tm* local = localtime(&now);
+    char stamp[32] = {0};
+    if (local) strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", local);
+    transaction.timestamp = stamp;
+    transactionHistory.addTransaction(transaction);
+    if (!fileManager.saveTransactionsBinary(transactionsDataPath, transactionHistory.getTransactions()))
+        cout << "[!] Khong ghi duoc file lich su giao dich.\n";
+}
+
+bool LibraryManager::addBorrowRecord(const BorrowRecord& record) {
+    if (record.getBorrowId() <= 0 || borrowRecords.find(record.getBorrowId())) return false;
+    if (!record.getBookISBN().empty() && !avlTree.search(record.getBookISBN())) return false;
+    if (!record.getReaderCMND().empty() && !readerTable.find(record.getReaderCMND())) return false;
+    borrowRecords.pushBack(new BorrowRecord(record));
+    if (!saveBorrowRecords()) {
+        borrowRecords.remove(record.getBorrowId());
+        return false;
+    }
+    recordTransaction("BORROW", "Tao phieu muon #" + to_string(record.getBorrowId()));
+    return true;
+}
+
+bool LibraryManager::removeBorrowRecord(int borrowId) {
+    BorrowRecord* record = borrowRecords.find(borrowId);
+    if (!record || !record->isReturned()) return false;
+    BorrowRecord backup = *record;
+    borrowRecords.remove(borrowId);
+    if (!saveBorrowRecords()) {
+        borrowRecords.pushBack(new BorrowRecord(backup));
+        return false;
+    }
+    recordTransaction("BORROW_REMOVE", "Xoa phieu muon #" + to_string(borrowId));
+    return true;
+}
+
+bool LibraryManager::saveBorrowRecords() {
+    return fileManager.saveBorrowsBinary(borrowDataPath, borrowRecords.toVector());
+}
+
+bool LibraryManager::setBookQuantity(const string& isbn, int quantity) {
+    Book* current = avlTree.search(isbn);
+    if (!current || quantity < 0) return false;
+    Book oldBook = *current;
+    Book updated = oldBook;
+    updated.quantity = quantity;
+    if (!avlTree.update(isbn, updated)) return false;
+    if (!bstTree.update(oldBook.title, isbn, updated)) {
+        avlTree.update(isbn, oldBook);
+        return false;
+    }
+    if (!saveData()) {
+        avlTree.update(isbn, oldBook);
+        bstTree.update(oldBook.title, isbn, oldBook);
+        return false;
+    }
+    return true;
+}
+
+bool LibraryManager::borrowBook(int borrowId, const string& isbn, const string& cmnd,
+                                const string& borrowDate, const string& dueDate, string& errorMsg) {
+    if (borrowId <= 0 || borrowRecords.find(borrowId)) {
+        errorMsg = "Ma phieu muon phai la so duong va chua duoc su dung.";
+        return false;
+    }
+    Book* book = avlTree.search(isbn);
+    if (!book) { errorMsg = "Khong tim thay sach theo ISBN."; return false; }
+    if (book->quantity <= 0) { errorMsg = "Sach da het trong kho, khong the lap phieu muon."; return false; }
+    if (!readerTable.find(cmnd)) { errorMsg = "Khong tim thay doc gia theo CMND."; return false; }
+    vector<BorrowRecord> existingRecords = borrowRecords.toVector();
+    for (size_t i = 0; i < existingRecords.size(); ++i) {
+        if (!existingRecords[i].isReturned() && existingRecords[i].getBookISBN() == isbn &&
+            existingRecords[i].getReaderCMND() == cmnd) {
+            errorMsg = "Doc gia dang co phieu muon chua tra cho sach nay.";
+            return false;
+        }
+    }
+    long long borrowDay = 0, dueDay = 0;
+    if (!dateToDays(borrowDate, borrowDay) || !dateToDays(dueDate, dueDay)) {
+        errorMsg = "Ngay phai dung dinh dang YYYY-MM-DD va la ngay hop le.";
+        return false;
+    }
+    if (dueDay < borrowDay) { errorMsg = "Han tra khong duoc truoc ngay muon."; return false; }
+    if (!setBookQuantity(isbn, book->quantity - 1)) {
+        errorMsg = "Khong cap nhat duoc so luong sach.";
+        return false;
+    }
+    BorrowRecord record(borrowId, isbn, cmnd, borrowDate, dueDate);
+    if (!addBorrowRecord(record)) {
+        setBookQuantity(isbn, book->quantity + 1);
+        errorMsg = "Khong ghi duoc phieu muon vao file.";
+        return false;
+    }
+    errorMsg.clear();
+    return true;
+}
+
+bool LibraryManager::returnBook(int borrowId, const string& returnDate,
+                                long long& fineAmount, string& errorMsg) {
+    BorrowRecord* record = borrowRecords.find(borrowId);
+    if (!record) { errorMsg = "Khong tim thay ma phieu muon."; return false; }
+    if (record->isReturned()) { errorMsg = "Phieu nay da duoc tra truoc do."; return false; }
+    long long returnDay = 0, borrowDay = 0, dueDay = 0;
+    if (!dateToDays(returnDate, returnDay) || !dateToDays(record->getBorrowDate(), borrowDay) ||
+        !dateToDays(record->getDueDate(), dueDay)) {
+        errorMsg = "Ngay phai dung dinh dang YYYY-MM-DD va la ngay hop le.";
+        return false;
+    }
+    if (returnDay < borrowDay) { errorMsg = "Ngay tra khong duoc truoc ngay muon."; return false; }
+    long long daysLate = returnDay > dueDay ? returnDay - dueDay : 0;
+    fineAmount = daysLate * 1000;
+    const string isbn = record->getBookISBN();
+    Book* book = avlTree.search(isbn);
+    if (!book) { errorMsg = "Sach cua phieu muon khong con trong he thong."; return false; }
+    Book oldBook = *book;
+    BorrowRecord oldRecord = *record;
+    if (!setBookQuantity(isbn, oldBook.quantity + 1)) {
+        errorMsg = "Khong cap nhat duoc so luong sach khi tra.";
+        return false;
+    }
+    record->markReturned(returnDate, fineAmount);
+    if (!saveBorrowRecords()) {
+        *record = oldRecord;
+        setBookQuantity(isbn, oldBook.quantity);
+        errorMsg = "Khong ghi duoc trang thai tra sach vao file.";
+        return false;
+    }
+    recordTransaction("RETURN", "Tra phieu #" + to_string(borrowId) +
+                      ", phat " + to_string(fineAmount) + " VND");
+    errorMsg.clear();
+    return true;
+}
+
+bool LibraryManager::restorePreviousData() {
+    if (!fileManager.restoreBackup(bookDataPath)) return false;
+    if (!fileManager.restoreBackup(authorDataPath)) {
+        fileManager.restoreBackup(bookDataPath); // Roll back the first swap.
+        return false;
+    }
+    loadData();
+    return true;
 }
 
 size_t LibraryManager::getTotalBooks() const {
@@ -48,6 +344,8 @@ bool LibraryManager::addBook(const Book& book, string& errorMsg) {
         return false;
     }
 
+    recordTransaction("BOOK_ADD", "Them sach " + book.ISBN);
+    if (!saveData()) cout << "[!] Sach da them nhung khong ghi duoc file du lieu.\n";
     return true;
 }
 
@@ -112,6 +410,8 @@ bool LibraryManager::updateBook(const string& isbn, const Book& newInfo, string&
         }
     }
 
+    recordTransaction("BOOK_UPDATE", "Cap nhat sach " + isbn);
+    if (!saveData()) cout << "[!] Sach da cap nhat nhung khong ghi duoc file du lieu.\n";
     return true;
 }
 
@@ -126,6 +426,14 @@ bool LibraryManager::removeBook(const string& isbn, string& errorMsg) {
     if (!found) {
         errorMsg = "Khong tim thay sach co ma ISBN [" + isbn + "] de xoa.";
         return false;
+    }
+
+    vector<BorrowRecord> loans = borrowRecords.toVector();
+    for (size_t i = 0; i < loans.size(); ++i) {
+        if (!loans[i].isReturned() && loans[i].getBookISBN() == isbn) {
+            errorMsg = "Khong the xoa sach dang co phieu muon chua tra.";
+            return false;
+        }
     }
 
     string title = found->title;
@@ -145,6 +453,8 @@ bool LibraryManager::removeBook(const string& isbn, string& errorMsg) {
         return false;
     }
 
+    recordTransaction("BOOK_REMOVE", "Xoa sach " + isbn);
+    if (!saveData()) cout << "[!] Sach da xoa nhung khong ghi duoc file du lieu.\n";
     return true;
 }
 
@@ -175,15 +485,27 @@ bool LibraryManager::checkAVLBalance(int& height, bool& balanced) const {
 }
 
 bool LibraryManager::addReader(const Reader& reader) {
-    return readerTable.insert(reader);
+    if (!readerTable.insert(reader)) return false;
+    recordTransaction("READER_ADD", "Them doc gia " + reader.CMND);
+    if (!saveData()) cout << "[!] Khong ghi duoc file du lieu.\n";
+    return true;
 }
 
 bool LibraryManager::updateReader(const Reader& reader) {
-    return readerTable.update(reader);
+    if (!readerTable.update(reader)) return false;
+    recordTransaction("READER_UPDATE", "Cap nhat doc gia " + reader.CMND);
+    if (!saveData()) cout << "[!] Khong ghi duoc file du lieu.\n";
+    return true;
 }
 
 bool LibraryManager::removeReader(const string& cmnd) {
-    return readerTable.remove(cmnd);
+    vector<BorrowRecord> loans = borrowRecords.toVector();
+    for (size_t i = 0; i < loans.size(); ++i)
+        if (!loans[i].isReturned() && loans[i].getReaderCMND() == cmnd) return false;
+    if (!readerTable.remove(cmnd)) return false;
+    recordTransaction("READER_REMOVE", "Xoa doc gia " + cmnd);
+    if (!saveData()) cout << "[!] Khong ghi duoc file du lieu.\n";
+    return true;
 }
 
 const Reader* LibraryManager::searchReader(const string& cmnd) const {
@@ -206,12 +528,106 @@ void LibraryManager::compareReaderSearch(const string& cmnd) const {
     chrono::steady_clock::time_point hashStart = chrono::steady_clock::now();
     const Reader* hashResult = readerTable.find(cmnd);
     chrono::steady_clock::time_point hashEnd = chrono::steady_clock::now();
-    cout << "Hash table (separate chaining): " << (hashResult ? "tim thay" : "khong tim thay")
+    cout << "Hash table:" << (hashResult ? "tim thay" : "khong tim thay")
          << ", bucket " << readerTable.bucketIndex(cmnd) << ", thoi gian "
          << chrono::duration_cast<chrono::nanoseconds>(hashEnd - hashStart).count() << " ns\n";
     cout << "Tim tuan tu: " << (sequentialResult ? "tim thay" : "khong tim thay")
          << ", so buoc " << sequentialSteps << ", thoi gian "
          << chrono::duration_cast<chrono::nanoseconds>(sequentialEnd - sequentialStart).count() << " ns\n";
+}
+
+vector<Book> LibraryManager::recommendBooksBFS(const string& isbn, size_t limit) const {
+    const vector<Book> books = avlTree.toVector();
+    size_t start = books.size();
+    for (size_t i = 0; i < books.size(); ++i)
+        if (books[i].ISBN == isbn) { start = i; break; }
+    if (start == books.size() || limit == 0) return vector<Book>();
+
+    BookGraph graph;
+    for (size_t i = 0; i < books.size(); ++i) graph.addBook(static_cast<int>(i));
+    for (size_t i = 0; i < books.size(); ++i) {
+        if (books[i].category.empty()) continue;
+        for (size_t j = i + 1; j < books.size(); ++j) {
+            if (books[i].category == books[j].category) {
+                graph.addEdge(static_cast<int>(i), static_cast<int>(j));
+                graph.addEdge(static_cast<int>(j), static_cast<int>(i));
+            }
+        }
+    }
+    vector<int> order = graph.breadthFirst(static_cast<int>(start), books.size());
+    vector<Book> result;
+    for (size_t i = 0; i < order.size() && result.size() < limit; ++i)
+        if (static_cast<size_t>(order[i]) != start) result.push_back(books[order[i]]);
+    return result;
+}
+
+vector<Book> LibraryManager::recommendBooksDFS(const string& isbn, size_t limit) const {
+    const vector<Book> books = avlTree.toVector();
+    size_t start = books.size();
+    for (size_t i = 0; i < books.size(); ++i)
+        if (books[i].ISBN == isbn) { start = i; break; }
+    if (start == books.size() || limit == 0) return vector<Book>();
+
+    BookGraph graph;
+    for (size_t i = 0; i < books.size(); ++i) graph.addBook(static_cast<int>(i));
+    for (size_t i = 0; i < books.size(); ++i) {
+        if (books[i].category.empty()) continue;
+        for (size_t j = i + 1; j < books.size(); ++j) {
+            if (books[i].category == books[j].category) {
+                graph.addEdge(static_cast<int>(i), static_cast<int>(j));
+                graph.addEdge(static_cast<int>(j), static_cast<int>(i));
+            }
+        }
+    }
+    vector<int> order = graph.depthFirst(static_cast<int>(start), books.size());
+    vector<Book> result;
+    for (size_t i = 0; i < order.size() && result.size() < limit; ++i)
+        if (static_cast<size_t>(order[i]) != start) result.push_back(books[order[i]]);
+    return result;
+}
+
+void LibraryManager::displayTop10Statistics() const {
+    const vector<Book> books = avlTree.toVector();
+    const vector<Reader> readers = readerTable.toVector();
+    const vector<BorrowRecord> loans = borrowRecords.toVector();
+    map<string, size_t> bookCounts;
+    map<string, size_t> readerCounts;
+    for (size_t i = 0; i < loans.size(); ++i) {
+        if (!loans[i].getBookISBN().empty()) ++bookCounts[loans[i].getBookISBN()];
+        if (!loans[i].getReaderCMND().empty()) ++readerCounts[loans[i].getReaderCMND()];
+    }
+
+    vector<pair<Book, size_t> > bookRanking;
+    for (size_t i = 0; i < books.size(); ++i)
+        bookRanking.push_back(make_pair(books[i], bookCounts[books[i].ISBN]));
+    sort(bookRanking.begin(), bookRanking.end(), [](const pair<Book, size_t>& a, const pair<Book, size_t>& b) {
+        if (a.second != b.second) return a.second > b.second;
+        if (a.first.title != b.first.title) return a.first.title < b.first.title;
+        return a.first.ISBN < b.first.ISBN;
+    });
+
+    vector<pair<Reader, size_t> > readerRanking;
+    for (size_t i = 0; i < readers.size(); ++i)
+        readerRanking.push_back(make_pair(readers[i], readerCounts[readers[i].CMND]));
+    sort(readerRanking.begin(), readerRanking.end(), [](const pair<Reader, size_t>& a, const pair<Reader, size_t>& b) {
+        if (a.second != b.second) return a.second > b.second;
+        if (a.first.fullName != b.first.fullName) return a.first.fullName < b.first.fullName;
+        return a.first.CMND < b.first.CMND;
+    });
+
+    cout << "\n========== TOP 10 SACH DUOC MUON NHIEU ==========" << endl;
+    size_t bookLimit = min(static_cast<size_t>(10), bookRanking.size());
+    if (bookLimit == 0) cout << "Chua co sach.\n";
+    for (size_t i = 0; i < bookLimit; ++i)
+        cout << i + 1 << ". " << bookRanking[i].first.title << " | ISBN: "
+             << bookRanking[i].first.ISBN << " | Luot muon: " << bookRanking[i].second << "\n";
+
+    cout << "\n========== TOP 10 DOC GIA MUON NHIEU ==========" << endl;
+    size_t readerLimit = min(static_cast<size_t>(10), readerRanking.size());
+    if (readerLimit == 0) cout << "Chua co doc gia.\n";
+    for (size_t i = 0; i < readerLimit; ++i)
+        cout << i + 1 << ". " << readerRanking[i].first.fullName << " | CMND: "
+             << readerRanking[i].first.CMND << " | Luot muon: " << readerRanking[i].second << "\n";
 }
 
 // ================= GIAO DIỆN CONSOLE MENU =================
@@ -225,7 +641,15 @@ void LibraryManager::showMenu() const {
     cout << "5. Hien thi sach theo ISBN (AVL)\n";
     cout << "6. Hien thi sach theo ten (BST)\n";
     cout << "7. Kiem tra tinh can bang AVL\n";
-    cout << "8. Quan ly doc gia (Hash Table)\n";
+    cout << "8. Khoi phuc du lieu\n";
+    cout << "9. Quan li doc gia\n";
+    cout << "10. Xem lich su giao dich\n";
+    cout << "11. Xem danh sach phieu muon\n";
+    cout << "12. Lap phieu muon\n";
+    cout << "13. Tra sach\n";
+    cout << "14. Goi y sach cung the loai (BFS)\n";
+    cout << "15. Goi y sach cung the loai (DFS)\n";
+    cout << "16. Thong ke top 10 sach/doc gia\n";
     cout << "0. Thoat\n";
     cout << "==================================\n";
     cout << "Nhap lua chon: ";
@@ -310,7 +734,7 @@ void LibraryManager::handleUpdateBook() {
     cout << "\nThong tin hien tai cua sach:\n";
     existing->printDetails();
 
-    cout << "\nNhap thong tin moi (Nhan Enter de giu nguyen):\n";
+    cout << "\nNhap thong tin moi:\n";
     string newTitle = inputString("Ten sach moi: ", true);
     if (newTitle.empty()) newTitle = existing->title;
 
@@ -321,7 +745,7 @@ void LibraryManager::handleUpdateBook() {
     if (newCategory.empty()) newCategory = existing->category;
 
     cout << "Nam xuat ban hien tai: " << existing->publicationYear << "\n";
-    string yearStr = inputString("Nam xuat ban moi (Enter de giu nguyen): ", true);
+    string yearStr = inputString("Nam xuat ban moi: ", true);
     int newYear = existing->publicationYear;
     if (!yearStr.empty()) {
         try {
@@ -334,7 +758,7 @@ void LibraryManager::handleUpdateBook() {
     }
 
     cout << "So luong hien tai: " << existing->quantity << "\n";
-    string qtyStr = inputString("So luong moi (Enter de giu nguyen): ", true);
+    string qtyStr = inputString("So luong moi: ", true);
     int newQty = existing->quantity;
     if (!qtyStr.empty()) {
         try {
@@ -422,7 +846,7 @@ void LibraryManager::handleReaderMenu() {
     while (choice != 0) {
         cout << "\n========== QUAN LY DOC GIA ==========" << endl
              << "1. Them doc gia\n2. Tim doc gia theo CMND\n3. Hien thi danh sach\n"
-             << "4. Cap nhat doc gia\n5. Xoa doc gia\n6. So sanh Hash va tim tuan tu\n0. Quay lai\n";
+             << "4. Cap nhat doc gia\n5. Xoa doc gia\n6. Tim kiem\n0. Quay lai\n";
         choice = inputInt("Nhap lua chon: ", 0, 6);
         if (choice == 1) {
             Reader reader;
@@ -451,18 +875,108 @@ void LibraryManager::handleReaderMenu() {
             cout << (updateReader(reader) ? "[+] Cap nhat thanh cong.\n" : "[!] Cap nhat that bai.\n");
         } else if (choice == 5) {
             string cmnd = inputString("CMND doc gia can xoa: ");
-            cout << (removeReader(cmnd) ? "[+] Da xoa doc gia.\n" : "Khong tim thay doc gia.\n");
+            bool hasActiveLoan = false;
+            vector<BorrowRecord> loans = borrowRecords.toVector();
+            for (size_t i = 0; i < loans.size(); ++i)
+                if (!loans[i].isReturned() && loans[i].getReaderCMND() == cmnd) hasActiveLoan = true;
+            if (hasActiveLoan) cout << "Khong the xoa doc gia dang co phieu muon chua tra.\n";
+            else cout << (removeReader(cmnd) ? "[+] Da xoa doc gia.\n" : "Khong tim thay doc gia.\n");
         } else if (choice == 6) {
             compareReaderSearch(inputString("Nhap CMND can tim/so sanh: "));
         }
     }
 }
 
+void LibraryManager::displayBorrowRecords(bool activeOnly) const {
+    vector<BorrowRecord> records = borrowRecords.toVector();
+    bool shown = false;
+    cout << "\n========== PHIEU MUON - TRA ==========\n";
+    for (size_t i = 0; i < records.size(); ++i) {
+        if (activeOnly && records[i].isReturned()) continue;
+        shown = true;
+        cout << "Ma phieu: " << records[i].getBorrowId()
+             << " | ISBN: " << records[i].getBookISBN()
+             << " | CMND: " << records[i].getReaderCMND()
+             << " | Ngay muon: " << records[i].getBorrowDate()
+             << " | Han tra: " << records[i].getDueDate();
+        if (records[i].isReturned()) {
+            cout << " | Da tra: " << records[i].getReturnDate()
+                 << " | Tien phat: " << records[i].getFineAmount() << " VND";
+        } else {
+            cout << " | Dang muon";
+        }
+        cout << "\n";
+    }
+    if (!shown) cout << (activeOnly ? "Khong co phieu muon dang mo.\n" : "Chua co phieu muon nao.\n");
+}
+
+void LibraryManager::handleBorrowBook() {
+    cout << "\n========== LAP PHIEU MUON SACH ==========\n";
+    cout << "Sach trong thu vien (chi muon duoc sach con ton):\n";
+    displayBooksByISBN();
+    cout << "Doc gia da dang ky:\n";
+    displayReaders();
+
+    int borrowId = inputInt("Ma phieu muon: ", 1, 2147483647);
+    string isbn = inputString("ISBN sach muon: ");
+    string cmnd = inputString("CMND doc gia: ");
+    string borrowDate = inputString("Ngay muon (YYYY-MM-DD): ");
+    string dueDate = inputString("Han tra (YYYY-MM-DD): ");
+    string errorMsg;
+    if (borrowBook(borrowId, isbn, cmnd, borrowDate, dueDate, errorMsg)) {
+        cout << "[+] Lap phieu muon thanh cong va da luu vao borrows.dat.\n";
+        displayBorrowRecords(true);
+    } else {
+        cout << "[!] Khong lap duoc phieu: " << errorMsg << "\n";
+    }
+}
+
+void LibraryManager::handleReturnBook() {
+    cout << "\n========== TRA SACH ==========\n";
+    displayBorrowRecords(true);
+    int borrowId = inputInt("Nhap ma phieu can tra (0 de huy): ", 0, 2147483647);
+    if (borrowId == 0) return;
+    string returnDate = inputString("Ngay tra (YYYY-MM-DD, Enter = hom nay): ", true);
+    if (returnDate.empty()) returnDate = todayString();
+    long long fineAmount = 0;
+    string errorMsg;
+    if (!returnBook(borrowId, returnDate, fineAmount, errorMsg)) {
+        cout << "[!] Khong tra duoc sach: " << errorMsg << "\n";
+        return;
+    }
+    cout << "[+] Tra sach thanh cong.\n";
+    if (fineAmount > 0)
+        cout << "Qua han " << fineAmount / 1000 << " ngay - tien phat: "
+             << fineAmount << " VND (1.000 VND/ngay).\n";
+    else cout << "Khong phat sinh tien phat.\n";
+}
+
+void LibraryManager::handleBookRecommendations(bool useDFS) {
+    cout << "\n========== GOI Y SACH CUNG THE LOAI ==========" << endl;
+    displayBooksByISBN();
+    string isbn = inputString("Nhap ISBN sach ban quan tam: ");
+    const Book* source = searchByISBN(isbn);
+    if (!source) {
+        cout << "Khong tim thay sach theo ISBN.\n";
+        return;
+    }
+    vector<Book> suggestions = useDFS ? recommendBooksDFS(isbn, 10) : recommendBooksBFS(isbn, 10);
+    cout << "Sach goc: " << source->title << " | The loai: " << source->category << "\n";
+    cout << (useDFS ? "Goi y theo DFS:\n" : "Goi y theo BFS:\n");
+    if (suggestions.empty()) {
+        cout << "Chua co sach nao cung the loai de goi y.\n";
+        return;
+    }
+    Book::printTableHeader();
+    for (size_t i = 0; i < suggestions.size(); ++i) suggestions[i].printTableRow();
+    cout << "So sach goi y: " << suggestions.size() << "\n";
+}
+
 void LibraryManager::run() {
     int choice = -1;
     while (choice != 0) {
         showMenu();
-        choice = inputInt("", 0, 8);
+        choice = inputInt("", 0, 16);
 
         switch (choice) {
             case 1:
@@ -487,7 +1001,38 @@ void LibraryManager::run() {
                 handleCheckAVLBalance();
                 break;
             case 8:
+                if (restorePreviousData()) cout << "[+] Da khoi phuc du lieu.\n";
+                else cout << "[!] Chua co ban sao .bak de khoi phuc.\n";
+                break;
+            case 9:
                 handleReaderMenu();
+                break;
+            case 10: {
+                const vector<Transaction>& history = transactionHistory.getTransactions();
+                if (history.empty()) cout << "Chua co giao dich nao.\n";
+                for (size_t i = 0; i < history.size(); ++i)
+                    cout << history[i].id << " | " << history[i].timestamp << " | "
+                         << history[i].type << " | " << history[i].description << "\n";
+                break;
+            }
+            case 11: {
+                displayBorrowRecords(false);
+                break;
+            }
+            case 12:
+                handleBorrowBook();
+                break;
+            case 13:
+                handleReturnBook();
+                break;
+            case 14:
+                handleBookRecommendations(false);
+                break;
+            case 15:
+                handleBookRecommendations(true);
+                break;
+            case 16:
+                displayTop10Statistics();
                 break;
             case 0:
                 cout << "\nCam on ban da su dung chuong trinh Quan ly Thu vien. Tam biet!\n";
