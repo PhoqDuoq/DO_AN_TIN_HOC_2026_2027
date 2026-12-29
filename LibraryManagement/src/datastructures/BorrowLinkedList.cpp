@@ -1,6 +1,7 @@
 #include "BorrowLinkedList.h"
 
 #include "BorrowRecord.h"
+#include <vector>
 
 BorrowLinkedList::BorrowLinkedList() : head(nullptr), tail(nullptr) {}
 
@@ -36,6 +37,19 @@ BorrowRecord* BorrowLinkedList::find(int borrowId) const {
     return nullptr;
 }
 
+std::vector<BorrowRecord> BorrowLinkedList::toVector() const {
+    std::vector<BorrowRecord> result;
+    for (Node* current = head; current; current = current->next)
+        if (current->data) result.push_back(*current->data);
+    return result;
+}
+
+std::size_t BorrowLinkedList::size() const {
+    std::size_t count = 0;
+    for (Node* current = head; current; current = current->next) ++count;
+    return count;
+}
+
 void BorrowLinkedList::remove(int borrowId) {
     Node* current = head;
     Node* previous = nullptr;
@@ -52,6 +66,7 @@ void BorrowLinkedList::remove(int borrowId) {
                 tail = previous;
             }
 
+            delete current->data;
             delete current;
             return;
         }
@@ -64,6 +79,7 @@ void BorrowLinkedList::clear() {
     Node* current = head;
     while (current) {
         Node* next = current->next;
+        delete current->data;
         delete current;
         current = next;
     }

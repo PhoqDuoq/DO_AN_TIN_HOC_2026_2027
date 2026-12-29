@@ -25,9 +25,14 @@ TEST_BST_TARGET = test_bst
 TEST_ALL_TARGET = test_all
 
 CORE_SRC = $(SRC_DIR)/models/Book.cpp \
+           $(SRC_DIR)/models/BorrowRecord.cpp \
            $(SRC_DIR)/datastructures/AVLTree.cpp \
            $(SRC_DIR)/datastructures/BSTree.cpp \
+           $(SRC_DIR)/datastructures/BookGraph.cpp \
+           $(SRC_DIR)/datastructures/BorrowLinkedList.cpp \
+           $(SRC_DIR)/datastructures/TransactionArray.cpp \
            $(SRC_DIR)/datastructures/ReaderHashTable.cpp \
+           $(SRC_DIR)/managers/FileManager.cpp \
            $(SRC_DIR)/managers/LibraryManager.cpp
 
 MAIN_SRC = $(SRC_DIR)/main.cpp $(CORE_SRC)

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "Reader.h"
+using namespace std;
 
 // Hash table quan ly doc gia theo CMND, giai quyet va cham bang separate chaining.
 class ReaderHashTable {
@@ -18,16 +19,16 @@ public:
     bool update(const Reader& reader);
     bool remove(const std::string& cmnd);
     void displayAll() const;
-    std::vector<Reader> toVector() const;
+    vector<Reader> toVector() const;
     void clear();
 
-    std::size_t size() const { return numElements; }
-    std::size_t bucketCount() const { return table.size(); }
-    std::size_t bucketIndex(const std::string& key) const;
+    size_t size() const { return numElements; }
+    size_t bucketCount() const { return table.size(); }
+    size_t bucketIndex(const std::string& key) const;
 
 private:
-    std::vector<std::list<Reader> > table;
-    std::size_t numElements;
+    vector<std::list<Reader> > table;
+    size_t numElements;
 };
 
 #endif

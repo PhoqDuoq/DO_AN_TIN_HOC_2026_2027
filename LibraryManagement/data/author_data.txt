@@ -1,0 +1,11 @@
+READER|079203000001|Duong Hoai Phong|phong@gmail.com|012343543|Nguoi lon
+READER|DG-001|Nguyen An|an@example.com|0900000001|Sinh vien
+READER|DG-002|Tran Binh|binh@example.com|0900000002|Sinh vien
+READER|DG-003|Le Chi|chi@example.com|0900000003|Sinh vien
+READER|DG-004|Pham Dung|dung@example.com|0900000004|Sinh vien
+READER|DG-005|Vo Giang|giang@example.com|0900000005|Giang vien
+READER|DG-006|Hoang Hanh|hanh@example.com|0900000006|Sinh vien
+READER|DG-007|Bui Khoa|khoa@example.com|0900000007|Sinh vien
+READER|DG-008|Do Mai|mai@example.com|0900000008|Sinh vien
+READER|DG-009|Dang Phuc|phuc@example.com|0900000009|Sinh vien
+READER|DG-010|Nguyen Yen|yen@example.com|0900000010|Sinh vien
