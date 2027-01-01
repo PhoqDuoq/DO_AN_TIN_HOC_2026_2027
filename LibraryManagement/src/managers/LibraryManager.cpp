@@ -3,6 +3,7 @@
 #include <limits>
 #include <sstream>
 #include <chrono>
+#include <iomanip>
 #include <fstream>
 #include <ctime>
 #include <algorithm>
@@ -50,6 +51,47 @@ string todayString() {
     if (local) strftime(value, sizeof(value), "%Y-%m-%d", local);
     return value;
 }
+
+// ================= (Tuan 8) Ho tro do hieu nang Trie =================
+
+// Bo sinh so gia ngau nhien co dinh (cung seed -> cung du lieu) de do lai duoc
+struct SimpleRandom {
+    unsigned long long state;
+    explicit SimpleRandom(unsigned long long seed) : state(seed) {}
+    unsigned next(unsigned bound) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<unsigned>((state >> 33) % bound);
+    }
+};
+
+// Ten sach gia lap: 2-4 tu ghep tu cac am tiet + so tap, vd "lap trinh du lieu 123"
+string randomBookTitle(SimpleRandom& rng) {
+    static const char* const SYLLABLES[] = {"lap", "trinh", "cau", "truc", "du", "lieu", "giai", "thuat",
+                                            "mang", "may", "tinh", "kinh", "te", "van", "hoc", "khoa",
+                                            "ly", "hoa", "sinh", "toan", "anh", "nhat", "han", "co",
+                                            "ban", "nang", "cao", "quan", "tri", "he", "thong", "so"};
+    const unsigned count = sizeof(SYLLABLES) / sizeof(SYLLABLES[0]);
+    string title;
+    unsigned words = 2 + rng.next(3);
+    for (unsigned w = 0; w < words; ++w) {
+        if (w) title += ' ';
+        title += SYLLABLES[rng.next(count)];
+    }
+    return title + " " + to_string(rng.next(1000));
+}
+
+bool startsWith(const string& text, const string& prefix) {
+    return text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0;
+}
+
+template <typename Work>
+double elapsedMicros(Work work) {
+    chrono::steady_clock::time_point start = chrono::steady_clock::now();
+    work();
+    return chrono::duration<double, micro>(chrono::steady_clock::now() - start).count();
+}
+
+const size_t SUGGESTION_LIMIT = 10;   // so goi y autocomplete hien thi
 }
 
 LibraryManager::LibraryManager()
@@ -661,6 +703,137 @@ void LibraryManager::displayTop10Statistics() const {
 
 // ================= GIAO DIỆN CONSOLE MENU =================
 
+// ================= (Tuan 8) TRIE: TIM THEO TIEN TO & SO SANH =================
+
+void LibraryManager::handlePrefixSearch() {
+    cout << "\n===== TIM SACH THEO TIEN TO TEN (TRIE - AUTOCOMPLETE) =====\n";
+    string prefix = inputString("Nhap tien to ten sach (vd: lap trinh, kinh te): ");
+    if (BookTrie::normalize(prefix).empty()) {
+        cout << "[!] Tien to khong co ky tu hop le (chu, so, dau cach, - + .).\n";
+        return;
+    }
+
+    size_t total = 0;
+    vector<Book> found;
+    double micros = elapsedMicros([&] { found = searchByTitlePrefix(prefix, SUGGESTION_LIMIT, &total); });
+
+    cout << "Co " << total << " sach co ten bat dau bang \"" << prefix << "\" (tim trong "
+         << micros << " micro giay)";
+    if (total > found.size()) cout << ", hien " << found.size() << " goi y dau";
+    cout << ":\n";
+    for (size_t i = 0; i < found.size(); ++i) {
+        cout << "  " << (i + 1) << ". " << found[i].title << "  [ISBN " << found[i].ISBN << " | "
+             << found[i].author << " | " << found[i].category << " | con " << found[i].quantity << "]\n";
+    }
+
+    string answer = inputString("In cau truc cay Trie cua tien to nay? (y/n): ", true);
+    if (answer == "y" || answer == "Y") titleTrie.printTree(cout, prefix, 60);
+}
+
+void LibraryManager::handleTrieBenchmark() {
+    cout << "\n===== SO SANH TRIE VA TIM TUAN TU (TIM THEO TIEN TO TEN) =====\n";
+
+    // ---- Phan 1: du lieu that dang co trong chuong trinh ----
+    vector<Book> books = avlTree.toVector();
+    if (!books.empty()) {
+        vector<string> titles;
+        vector<string> prefixes;
+        for (size_t i = 0; i < books.size(); ++i) {
+            titles.push_back(BookTrie::normalize(books[i].title));
+            for (size_t len = 1; len <= 5 && len <= titles.back().size(); ++len)
+                prefixes.push_back(titles.back().substr(0, len));
+        }
+        const int REPEAT = 200;   // lap lai de thoi gian du lon de do
+        size_t trieCount = 0, scanCount = 0;
+        double trieUs = elapsedMicros([&] {
+            for (int k = 0; k < REPEAT; ++k)
+                for (size_t q = 0; q < prefixes.size(); ++q) {
+                    trieCount += titleTrie.countPrefix(prefixes[q]);
+                    titleTrie.searchPrefix(prefixes[q], SUGGESTION_LIMIT);
+                }
+        });
+        double scanUs = elapsedMicros([&] {
+            for (int k = 0; k < REPEAT; ++k)
+                for (size_t q = 0; q < prefixes.size(); ++q)
+                    for (size_t i = 0; i < titles.size(); ++i)
+                        if (startsWith(titles[i], prefixes[q])) ++scanCount;
+        });
+        double queries = static_cast<double>(REPEAT) * prefixes.size();
+        cout << "1) Du lieu hien co: " << books.size() << " sach, " << prefixes.size()
+             << " tien to (dai 1-5 ky tu), moi tien to tim " << REPEAT << " lan\n"
+             << "   Trie     : " << trieUs / queries << " micro giay / lan tim\n"
+             << "   Tuan tu  : " << scanUs / queries << " micro giay / lan tim\n"
+             << "   Ket qua 2 cach " << (trieCount == scanCount ? "KHOP NHAU" : "KHAC NHAU (loi!)") << "\n"
+             << "   (Voi vai chuc sach, tim tuan tu co the nhanh hon vi Trie ton them buoc lay goi y;\n"
+             << "    loi the cua Trie chi ro khi so sach lon - xem phan 2.)\n";
+    }
+
+    // ---- Phan 2: du lieu gia lap nhieu kich co ----
+    const size_t SIZES[] = {1000, 10000, 100000};
+    const size_t QUERIES = 500;
+    cout << "\n2) Du lieu gia lap (" << QUERIES << " tien to dai 2-6 ky tu moi co), thoi gian = micro giay / lan tim\n"
+         << "   Autocomplete = dem so ket qua + lay " << SUGGESTION_LIMIT << " goi y; Lay het = lay moi ket qua khop\n\n";
+    cout << "   " << setw(8) << "So sach" << setw(10) << "KQ TB" << " |" << setw(10) << "Trie" << setw(10)
+         << "Tuan tu" << " |" << setw(10) << "Trie" << setw(10) << "Tuan tu" << " |" << setw(9) << "So nut"
+         << setw(9) << "Bo nho" << "\n"
+         << "   " << setw(18) << "" << " |    Autocomplete    |      Lay het       |\n"
+         << "   " << string(78, '-') << "\n";
+
+    for (size_t s = 0; s < sizeof(SIZES) / sizeof(SIZES[0]); ++s) {
+        size_t n = SIZES[s];
+        SimpleRandom rng(20261209ULL);
+        vector<string> titles;
+        titles.reserve(n);
+        for (size_t i = 0; i < n; ++i) titles.push_back(BookTrie::normalize(randomBookTitle(rng)));
+        vector<string> prefixes;
+        for (size_t q = 0; q < QUERIES; ++q)
+            prefixes.push_back(titles[rng.next(static_cast<unsigned>(n))].substr(0, 2 + rng.next(5)));
+
+        BookTrie trie;
+        for (size_t i = 0; i < n; ++i) trie.insert(titles[i], to_string(i));
+
+        size_t trieTotal = 0, scanTotal = 0, trieAll = 0, scanAll = 0;
+        double trieSuggest = elapsedMicros([&] {
+            for (size_t q = 0; q < QUERIES; ++q) {
+                trieTotal += trie.countPrefix(prefixes[q]);
+                trie.searchPrefix(prefixes[q], SUGGESTION_LIMIT);
+            }
+        });
+        double scanSuggest = elapsedMicros([&] {
+            for (size_t q = 0; q < QUERIES; ++q) {
+                vector<size_t> top;
+                for (size_t i = 0; i < n; ++i) {
+                    if (!startsWith(titles[i], prefixes[q])) continue;
+                    ++scanTotal;   // phai duyet het n ten moi dem duoc tong
+                    if (top.size() < SUGGESTION_LIMIT) top.push_back(i);
+                }
+            }
+        });
+        double trieCollect = elapsedMicros([&] {
+            for (size_t q = 0; q < QUERIES; ++q) trieAll += trie.searchPrefix(prefixes[q]).size();
+        });
+        double scanCollect = elapsedMicros([&] {
+            for (size_t q = 0; q < QUERIES; ++q) {
+                vector<string> all;
+                for (size_t i = 0; i < n; ++i)
+                    if (startsWith(titles[i], prefixes[q])) all.push_back(to_string(i));
+                scanAll += all.size();
+            }
+        });
+
+        cout << fixed << setprecision(1) << "   " << setw(8) << n << setw(10)
+             << static_cast<double>(trieTotal) / QUERIES << " |" << setw(10) << trieSuggest / QUERIES << setw(10)
+             << scanSuggest / QUERIES << " |" << setw(10) << trieCollect / QUERIES << setw(10)
+             << scanCollect / QUERIES << " |" << setw(9) << trie.nodeCount() << setw(6)
+             << trie.memoryBytes() / (1024 * 1024) << " MB"
+             << (trieTotal == scanTotal && trieAll == scanAll ? "" : "  (KET QUA KHAC NHAU!)") << "\n";
+        cout.unsetf(ios::fixed);
+        cout << setprecision(6);
+    }
+    cout << "\nKQ TB = so sach khop trung binh moi lan tim. Autocomplete: Trie gan nhu khong doi khi so sach tang,\n"
+         << "tuan tu tang theo so sach. Lay het hang nghin ket qua: Trie co the cham hon vi nut nam rai rac trong bo nho.\n";
+}
+
 void LibraryManager::showMenu() const {
     cout << "\n========== QUAN LY SACH ==========\n";
     cout << "1. Them sach\n";
@@ -679,6 +852,8 @@ void LibraryManager::showMenu() const {
     cout << "14. Goi y sach cung the loai (BFS)\n";
     cout << "15. Goi y sach cung the loai (DFS)\n";
     cout << "16. Thong ke top 10 sach/doc gia\n";
+    cout << "17. Tim sach theo tien to ten (Trie - autocomplete)\n";
+    cout << "18. So sanh Trie va tim tuan tu\n";
     cout << "0. Thoat\n";
     cout << "==================================\n";
     cout << "Nhap lua chon: ";
@@ -1005,7 +1180,7 @@ void LibraryManager::run() {
     int choice = -1;
     while (choice != 0) {
         showMenu();
-        choice = inputInt("", 0, 16);
+        choice = inputInt("", 0, 18);
 
         switch (choice) {
             case 1:
@@ -1062,6 +1237,12 @@ void LibraryManager::run() {
                 break;
             case 16:
                 displayTop10Statistics();
+                break;
+            case 17:
+                handlePrefixSearch();
+                break;
+            case 18:
+                handleTrieBenchmark();
                 break;
             case 0:
                 cout << "\nCam on ban da su dung chuong trinh Quan ly Thu vien. Tam biet!\n";

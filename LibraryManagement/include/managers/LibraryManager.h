@@ -159,6 +159,8 @@ private:
     void handleReturnBook();
     void displayBorrowRecords(bool activeOnly) const;
     void handleBookRecommendations(bool useDFS);
+    void handlePrefixSearch();      // (Tuan 8) menu 17: autocomplete bang Trie
+    void handleTrieBenchmark();     // (Tuan 8) menu 18: so sanh Trie va tim tuan tu
 
     // Các hàm phục vụ Console UI
     void showMenu() const;
