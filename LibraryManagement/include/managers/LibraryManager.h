@@ -161,6 +161,7 @@ private:
     void handleBookRecommendations(bool useDFS);
     void handlePrefixSearch();      // (Tuan 8) menu 17: autocomplete bang Trie
     void handleTrieBenchmark();     // (Tuan 8) menu 18: so sanh Trie va tim tuan tu
+    void handlePerformanceReport(); // (Tuan 9) menu 19: bang so sanh AVL/BST, Hash, Trie
 
     // Các hàm phục vụ Console UI
     void showMenu() const;

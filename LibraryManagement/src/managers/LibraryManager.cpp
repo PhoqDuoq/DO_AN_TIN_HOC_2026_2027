@@ -3,6 +3,7 @@
 #include <limits>
 #include <sstream>
 #include <chrono>
+#include <cstdio>
 #include <iomanip>
 #include <fstream>
 #include <ctime>
@@ -92,6 +93,178 @@ double elapsedMicros(Work work) {
 }
 
 const size_t SUGGESTION_LIMIT = 10;   // so goi y autocomplete hien thi
+
+// ---- Trie vs tim tuan tu tren du lieu gia lap (dung chung cho menu 18 va 19) ----
+struct TrieBenchRow {
+    size_t n;
+    double avgMatches;
+    double trieSuggest, scanSuggest;   // autocomplete: dem + lay SUGGESTION_LIMIT goi y (micro giay / lan)
+    double trieCollect, scanCollect;   // lay het ket qua khop (micro giay / lan)
+    size_t nodes, memoryMB;
+    bool consistent;                   // 2 cach cho cung so ket qua
+};
+
+TrieBenchRow measureTrie(size_t n, size_t queries) {
+    SimpleRandom rng(20261209ULL);
+    vector<string> titles;
+    titles.reserve(n);
+    for (size_t i = 0; i < n; ++i) titles.push_back(BookTrie::normalize(randomBookTitle(rng)));
+    vector<string> prefixes;
+    for (size_t q = 0; q < queries; ++q)
+        prefixes.push_back(titles[rng.next(static_cast<unsigned>(n))].substr(0, 2 + rng.next(5)));
+
+    BookTrie trie;
+    for (size_t i = 0; i < n; ++i) trie.insert(titles[i], to_string(i));
+
+    size_t trieTotal = 0, scanTotal = 0, trieAll = 0, scanAll = 0;
+    double trieSuggest = elapsedMicros([&] {
+        for (size_t q = 0; q < queries; ++q) {
+            trieTotal += trie.countPrefix(prefixes[q]);
+            trie.searchPrefix(prefixes[q], SUGGESTION_LIMIT);
+        }
+    });
+    double scanSuggest = elapsedMicros([&] {
+        for (size_t q = 0; q < queries; ++q) {
+            vector<size_t> top;
+            for (size_t i = 0; i < n; ++i) {
+                if (!startsWith(titles[i], prefixes[q])) continue;
+                ++scanTotal;   // phai duyet het n ten moi dem duoc tong
+                if (top.size() < SUGGESTION_LIMIT) top.push_back(i);
+            }
+        }
+    });
+    double trieCollect = elapsedMicros([&] {
+        for (size_t q = 0; q < queries; ++q) trieAll += trie.searchPrefix(prefixes[q]).size();
+    });
+    double scanCollect = elapsedMicros([&] {
+        for (size_t q = 0; q < queries; ++q) {
+            vector<string> all;
+            for (size_t i = 0; i < n; ++i)
+                if (startsWith(titles[i], prefixes[q])) all.push_back(to_string(i));
+            scanAll += all.size();
+        }
+    });
+
+    TrieBenchRow row;
+    row.n = n;
+    row.avgMatches = static_cast<double>(trieTotal) / queries;
+    row.trieSuggest = trieSuggest / queries;
+    row.scanSuggest = scanSuggest / queries;
+    row.trieCollect = trieCollect / queries;
+    row.scanCollect = scanCollect / queries;
+    row.nodes = trie.nodeCount();
+    row.memoryMB = trie.memoryBytes() / (1024 * 1024);
+    row.consistent = trieTotal == scanTotal && trieAll == scanAll;
+    return row;
+}
+
+// ---- (Tuan 9) AVL vs BST: them va tim sach theo khoa ----
+struct TreeBenchRow {
+    size_t n;
+    bool sortedInput;              // true: them theo thu tu tang dan (truong hop xau cua BST)
+    double avlInsert, bstInsert;   // micro giay / lan them
+    double avlSearch, bstSearch;   // micro giay / lan tim
+    int avlHeight;
+    bool allFound;
+};
+
+TreeBenchRow measureTrees(size_t n, bool sortedInput) {
+    // Khoa "K000001"...: dung lam ca ISBN (khoa AVL) va ten sach (khoa BST) de so sanh cong bang
+    vector<Book> books;
+    books.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        char key[16];
+        snprintf(key, sizeof(key), "K%06u", static_cast<unsigned>(i));
+        books.push_back(Book(key, key, "Tac gia", "The loai", 2020, 1));
+    }
+    SimpleRandom rng(20270101ULL);
+    if (!sortedInput)   // tron ngau nhien (Fisher-Yates)
+        for (size_t i = n - 1; i > 0; --i) swap(books[i], books[rng.next(static_cast<unsigned>(i + 1))]);
+
+    vector<size_t> order(n);   // thu tu tim: ngau nhien, giong nhau cho ca 2 cay
+    for (size_t i = 0; i < n; ++i) order[i] = i;
+    for (size_t i = n - 1; i > 0; --i) swap(order[i], order[rng.next(static_cast<unsigned>(i + 1))]);
+
+    AVLTree avl;
+    BSTree bst;
+    double avlInsert = elapsedMicros([&] { for (size_t i = 0; i < n; ++i) avl.insert(books[i]); });
+    double bstInsert = elapsedMicros([&] { for (size_t i = 0; i < n; ++i) bst.insert(books[i]); });
+
+    size_t avlFound = 0, bstFound = 0;
+    double avlSearch = elapsedMicros([&] {
+        for (size_t i = 0; i < n; ++i) if (avl.search(books[order[i]].ISBN)) ++avlFound;
+    });
+    double bstSearch = elapsedMicros([&] {
+        for (size_t i = 0; i < n; ++i) {
+            const Book& b = books[order[i]];
+            if (bst.search(b.title, b.ISBN)) ++bstFound;
+        }
+    });
+
+    TreeBenchRow row;
+    row.n = n;
+    row.sortedInput = sortedInput;
+    row.avlInsert = avlInsert / n;
+    row.bstInsert = bstInsert / n;
+    row.avlSearch = avlSearch / n;
+    row.bstSearch = bstSearch / n;
+    row.avlHeight = avl.getHeight();
+    row.allFound = avlFound == n && bstFound == n;
+    return row;
+}
+
+// ---- (Tuan 9) Hash Table vs tim tuan tu: tim doc gia theo CMND ----
+struct HashBenchRow {
+    size_t n, buckets;
+    double hashSearch, scanSearch;   // micro giay / lan tim
+    bool consistent;
+};
+
+size_t nextPrime(size_t value) {
+    if (value < 2) return 2;
+    for (size_t p = value;; ++p) {
+        bool prime = true;
+        for (size_t d = 2; d * d <= p; ++d)
+            if (p % d == 0) { prime = false; break; }
+        if (prime) return p;
+    }
+}
+
+HashBenchRow measureHash(size_t n, size_t buckets, size_t queries) {
+    vector<Reader> readers(n);
+    for (size_t i = 0; i < n; ++i) {
+        char cmnd[20];
+        snprintf(cmnd, sizeof(cmnd), "0792%08u", static_cast<unsigned>(i));
+        readers[i].CMND = cmnd;
+        readers[i].fullName = "Doc gia " + to_string(i);
+    }
+    ReaderHashTable table(buckets);
+    for (size_t i = 0; i < n; ++i) table.insert(readers[i]);
+
+    // 80% CMND co that, 20% CMND khong ton tai (truong hop phai duyet het)
+    SimpleRandom rng(20270102ULL);
+    vector<string> keys;
+    for (size_t q = 0; q < queries; ++q)
+        keys.push_back(q % 5 == 4 ? "X" + to_string(q) : readers[rng.next(static_cast<unsigned>(n))].CMND);
+
+    size_t hashHits = 0, scanHits = 0;
+    double hashUs = elapsedMicros([&] {
+        for (size_t q = 0; q < queries; ++q) if (table.find(keys[q])) ++hashHits;
+    });
+    double scanUs = elapsedMicros([&] {
+        for (size_t q = 0; q < queries; ++q)
+            for (size_t i = 0; i < n; ++i)
+                if (readers[i].CMND == keys[q]) { ++scanHits; break; }
+    });
+
+    HashBenchRow row;
+    row.n = n;
+    row.buckets = table.bucketCount();
+    row.hashSearch = hashUs / queries;
+    row.scanSearch = scanUs / queries;
+    row.consistent = hashHits == scanHits;
+    return row;
+}
 }
 
 LibraryManager::LibraryManager()
@@ -780,58 +953,82 @@ void LibraryManager::handleTrieBenchmark() {
          << "   " << string(78, '-') << "\n";
 
     for (size_t s = 0; s < sizeof(SIZES) / sizeof(SIZES[0]); ++s) {
-        size_t n = SIZES[s];
-        SimpleRandom rng(20261209ULL);
-        vector<string> titles;
-        titles.reserve(n);
-        for (size_t i = 0; i < n; ++i) titles.push_back(BookTrie::normalize(randomBookTitle(rng)));
-        vector<string> prefixes;
-        for (size_t q = 0; q < QUERIES; ++q)
-            prefixes.push_back(titles[rng.next(static_cast<unsigned>(n))].substr(0, 2 + rng.next(5)));
-
-        BookTrie trie;
-        for (size_t i = 0; i < n; ++i) trie.insert(titles[i], to_string(i));
-
-        size_t trieTotal = 0, scanTotal = 0, trieAll = 0, scanAll = 0;
-        double trieSuggest = elapsedMicros([&] {
-            for (size_t q = 0; q < QUERIES; ++q) {
-                trieTotal += trie.countPrefix(prefixes[q]);
-                trie.searchPrefix(prefixes[q], SUGGESTION_LIMIT);
-            }
-        });
-        double scanSuggest = elapsedMicros([&] {
-            for (size_t q = 0; q < QUERIES; ++q) {
-                vector<size_t> top;
-                for (size_t i = 0; i < n; ++i) {
-                    if (!startsWith(titles[i], prefixes[q])) continue;
-                    ++scanTotal;   // phai duyet het n ten moi dem duoc tong
-                    if (top.size() < SUGGESTION_LIMIT) top.push_back(i);
-                }
-            }
-        });
-        double trieCollect = elapsedMicros([&] {
-            for (size_t q = 0; q < QUERIES; ++q) trieAll += trie.searchPrefix(prefixes[q]).size();
-        });
-        double scanCollect = elapsedMicros([&] {
-            for (size_t q = 0; q < QUERIES; ++q) {
-                vector<string> all;
-                for (size_t i = 0; i < n; ++i)
-                    if (startsWith(titles[i], prefixes[q])) all.push_back(to_string(i));
-                scanAll += all.size();
-            }
-        });
-
-        cout << fixed << setprecision(1) << "   " << setw(8) << n << setw(10)
-             << static_cast<double>(trieTotal) / QUERIES << " |" << setw(10) << trieSuggest / QUERIES << setw(10)
-             << scanSuggest / QUERIES << " |" << setw(10) << trieCollect / QUERIES << setw(10)
-             << scanCollect / QUERIES << " |" << setw(9) << trie.nodeCount() << setw(6)
-             << trie.memoryBytes() / (1024 * 1024) << " MB"
-             << (trieTotal == scanTotal && trieAll == scanAll ? "" : "  (KET QUA KHAC NHAU!)") << "\n";
+        TrieBenchRow r = measureTrie(SIZES[s], QUERIES);
+        cout << fixed << setprecision(1) << "   " << setw(8) << r.n << setw(10) << r.avgMatches << " |"
+             << setw(10) << r.trieSuggest << setw(10) << r.scanSuggest << " |" << setw(10) << r.trieCollect
+             << setw(10) << r.scanCollect << " |" << setw(9) << r.nodes << setw(6) << r.memoryMB << " MB"
+             << (r.consistent ? "" : "  (KET QUA KHAC NHAU!)") << "\n";
         cout.unsetf(ios::fixed);
         cout << setprecision(6);
     }
     cout << "\nKQ TB = so sach khop trung binh moi lan tim. Autocomplete: Trie gan nhu khong doi khi so sach tang,\n"
          << "tuan tu tang theo so sach. Lay het hang nghin ket qua: Trie co the cham hon vi nut nam rai rac trong bo nho.\n";
+}
+
+// ================= (Tuan 9) BANG SO SANH HIEU NANG CAC CTDL =================
+
+void LibraryManager::handlePerformanceReport() {
+    cout << "\n================ BANG SO SANH HIEU NANG CAC CTDL (TUAN 9) ================\n"
+         << "Du lieu gia lap, sinh co dinh (lan nao chay cung ra cung du lieu).\n"
+         << "Thoi gian = micro giay (us) trung binh cho 1 thao tac. Dang do, vui long cho 10-30 giay...\n";
+    cout << fixed << setprecision(2);
+
+    // ---------- A) AVL vs BST ----------
+    cout << "\nA) CAY AVL vs CAY BST - them va tim sach theo khoa\n"
+         << "   " << left << setw(12) << "Thu tu them" << right << setw(9) << "So sach" << setw(9) << "Cao AVL"
+         << setw(10) << "Them AVL" << setw(10) << "Them BST" << setw(10) << "Tim AVL" << setw(10) << "Tim BST"
+         << setw(12) << "BST/AVL tim" << "\n   " << string(82, '-') << "\n";
+    const size_t TREE_SIZES[] = {1000, 2000, 5000};   // du lieu tang dan lam BST suy bien: de qua lon se tran stack
+    for (int sortedInput = 0; sortedInput <= 1; ++sortedInput) {
+        for (size_t k = 0; k < sizeof(TREE_SIZES) / sizeof(TREE_SIZES[0]); ++k) {
+            TreeBenchRow r = measureTrees(TREE_SIZES[k], sortedInput == 1);
+            cout << "   " << left << setw(12) << (r.sortedInput ? "Tang dan" : "Ngau nhien") << right
+                 << setw(9) << r.n << setw(9) << r.avlHeight << setw(10) << r.avlInsert << setw(10)
+                 << r.bstInsert << setw(10) << r.avlSearch << setw(10) << r.bstSearch << setw(11)
+                 << r.bstSearch / r.avlSearch << "x" << (r.allFound ? "" : "  (THIEU KET QUA!)") << "\n";
+        }
+    }
+    cout << "   -> Du lieu ngau nhien: 2 cay tuong duong. Du lieu tang dan: BST suy bien thanh danh sach\n"
+         << "      (cao = n, tim O(n)), AVL tu can bang nen van cao ~log2(n), tim O(log n).\n";
+
+    // ---------- B) Hash Table vs tim tuan tu ----------
+    cout << "\nB) HASH TABLE vs TIM TUAN TU - tim doc gia theo CMND (80% co, 20% khong co)\n"
+         << "   " << setw(10) << "So doc gia" << setw(10) << "So bucket" << setw(11) << "He so tai"
+         << setw(12) << "Hash" << setw(12) << "Tuan tu" << setw(12) << "Nhanh hon" << "\n   "
+         << string(67, '-') << "\n";
+    const size_t HASH_SIZES[] = {1000, 10000, 100000};
+    const size_t HASH_QUERIES = 500;
+    for (size_t k = 0; k < sizeof(HASH_SIZES) / sizeof(HASH_SIZES[0]); ++k) {
+        size_t n = HASH_SIZES[k];
+        size_t bucketOptions[] = {readerTable.bucketCount(), nextPrime(n)};   // hien tai va du lon
+        for (int v = 0; v < 2; ++v) {
+            HashBenchRow r = measureHash(n, bucketOptions[v], HASH_QUERIES);
+            cout << "   " << setw(10) << r.n << setw(10) << r.buckets << setw(11)
+                 << static_cast<double>(r.n) / r.buckets << setw(12) << r.hashSearch << setw(12) << r.scanSearch
+                 << setw(11) << r.scanSearch / r.hashSearch << "x" << (r.consistent ? "" : "  (KHAC KET QUA!)")
+                 << "\n";
+        }
+    }
+    cout << "   -> Hash tim O(1 + he so tai). Chuong trinh dang dung " << readerTable.bucketCount()
+         << " bucket co dinh: khi doc gia\n"
+         << "      tang, moi bucket dai ra va Hash cham dan. Tang so bucket theo so doc gia (rehash) giu Hash ~O(1).\n";
+
+    // ---------- C) Trie vs tim tuan tu ----------
+    cout << "\nC) TRIE vs TIM TUAN TU - goi y sach theo tien to ten (dem + " << SUGGESTION_LIMIT << " goi y)\n"
+         << "   " << setw(8) << "So sach" << setw(10) << "KQ TB" << setw(12) << "Trie" << setw(12) << "Tuan tu"
+         << setw(12) << "Nhanh hon" << setw(10) << "Bo nho" << "\n   " << string(64, '-') << "\n";
+    const size_t TRIE_SIZES[] = {1000, 10000, 100000};
+    for (size_t k = 0; k < sizeof(TRIE_SIZES) / sizeof(TRIE_SIZES[0]); ++k) {
+        TrieBenchRow r = measureTrie(TRIE_SIZES[k], 500);
+        cout << "   " << setw(8) << r.n << setw(10) << r.avgMatches << setw(12) << r.trieSuggest << setw(12)
+             << r.scanSuggest << setw(11) << r.scanSuggest / r.trieSuggest << "x" << setw(7) << r.memoryMB
+             << " MB" << (r.consistent ? "" : "  (KHAC KET QUA!)") << "\n";
+    }
+    cout << "   -> Trie tim theo tien to O(m) (m = do dai tien to), gan nhu khong doi khi so sach tang;\n"
+         << "      doi lai ton bo nho (40 con tro moi nut). Chi tiet hon: menu 18.\n";
+
+    cout.unsetf(ios::fixed);
+    cout << setprecision(6) << "\n==========================================================================\n";
 }
 
 void LibraryManager::showMenu() const {
@@ -854,6 +1051,7 @@ void LibraryManager::showMenu() const {
     cout << "16. Thong ke top 10 sach/doc gia\n";
     cout << "17. Tim sach theo tien to ten (Trie - autocomplete)\n";
     cout << "18. So sanh Trie va tim tuan tu\n";
+    cout << "19. Bang so sanh hieu nang cac CTDL (AVL/BST, Hash, Trie)\n";
     cout << "0. Thoat\n";
     cout << "==================================\n";
     cout << "Nhap lua chon: ";
@@ -1180,7 +1378,7 @@ void LibraryManager::run() {
     int choice = -1;
     while (choice != 0) {
         showMenu();
-        choice = inputInt("", 0, 18);
+        choice = inputInt("", 0, 19);
 
         switch (choice) {
             case 1:
@@ -1243,6 +1441,9 @@ void LibraryManager::run() {
                 break;
             case 18:
                 handleTrieBenchmark();
+                break;
+            case 19:
+                handlePerformanceReport();
                 break;
             case 0:
                 cout << "\nCam on ban da su dung chuong trinh Quan ly Thu vien. Tam biet!\n";
