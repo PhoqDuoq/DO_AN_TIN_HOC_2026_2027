@@ -90,6 +90,7 @@ LibraryManager::~LibraryManager() {
 void LibraryManager::clear() {
     avlTree.clear();
     bstTree.clear();
+    titleTrie.clear();
     readerTable.clear();
     borrowRecords.clear();
     transactionHistory.clear();
@@ -132,7 +133,10 @@ void LibraryManager::loadData() {
     }
     for (size_t i = 0; i < books.size(); ++i) {
         string error;
-        if (books[i].isValid(&error) && avlTree.insert(books[i])) bstTree.insert(books[i]);
+        if (books[i].isValid(&error) && avlTree.insert(books[i])) {
+            bstTree.insert(books[i]);
+            titleTrie.insert(books[i].title, books[i].ISBN);   // Tuan 8: chi muc Trie
+        }
     }
     for (size_t i = 0; i < readers.size(); ++i) readerTable.insert(readers[i]);
     vector<BorrowRecord> savedBorrows;
@@ -344,6 +348,9 @@ bool LibraryManager::addBook(const Book& book, string& errorMsg) {
         return false;
     }
 
+    // 5. (Tuan 8) Cap nhat chi muc Trie theo ten sach
+    titleTrie.insert(book.title, book.ISBN);
+
     recordTransaction("BOOK_ADD", "Them sach " + book.ISBN);
     if (!saveData()) cout << "[!] Sach da them nhung khong ghi duoc file du lieu.\n";
     return true;
@@ -410,6 +417,12 @@ bool LibraryManager::updateBook(const string& isbn, const Book& newInfo, string&
         }
     }
 
+    // (Tuan 8) Doi ten sach -> go ten cu khoi Trie, them ten moi
+    if (oldTitle != newInfo.title) {
+        titleTrie.remove(oldTitle, isbn);
+        titleTrie.insert(newInfo.title, isbn);
+    }
+
     recordTransaction("BOOK_UPDATE", "Cap nhat sach " + isbn);
     if (!saveData()) cout << "[!] Sach da cap nhat nhung khong ghi duoc file du lieu.\n";
     return true;
@@ -453,6 +466,9 @@ bool LibraryManager::removeBook(const string& isbn, string& errorMsg) {
         return false;
     }
 
+    // 4. (Tuan 8) Go khoi chi muc Trie
+    titleTrie.remove(title, isbn);
+
     recordTransaction("BOOK_REMOVE", "Xoa sach " + isbn);
     if (!saveData()) cout << "[!] Sach da xoa nhung khong ghi duoc file du lieu.\n";
     return true;
@@ -468,6 +484,19 @@ const Book* LibraryManager::searchByISBN(const string& isbn) const {
 
 vector<Book> LibraryManager::searchByTitle(const string& title) const {
     return bstTree.searchByTitle(title);
+}
+
+vector<Book> LibraryManager::searchByTitlePrefix(const string& prefix, size_t limit,
+                                                 size_t* totalMatches) const {
+    if (totalMatches) *totalMatches = titleTrie.countPrefix(prefix);   // O(m) nho passCount
+
+    vector<Book> result;
+    vector<string> isbns = titleTrie.searchPrefix(prefix, limit);       // da sap theo ten
+    for (size_t i = 0; i < isbns.size(); ++i) {
+        const Book* book = avlTree.search(isbns[i]);                    // O(log n) tren AVL
+        if (book) result.push_back(*book);
+    }
+    return result;
 }
 
 void LibraryManager::displayBooksByISBN() const {
