@@ -10,6 +10,7 @@
 #include "BorrowRecord.h"
 #include "TransactionArray.h"
 #include "BookGraph.h"
+#include "BookTrie.h"
 #include <string>
 #include <vector>
 
@@ -72,6 +73,20 @@ public:
     vector<Book> searchByTitle(const string& title) const;
 
     /**
+     * @brief (Tuan 8) Tim sach theo TIEN TO ten bang cay Trie (autocomplete)
+     * Khong phan biet hoa thuong. Ket qua sap theo thu tu ten sach.
+     * @param prefix Tien to ten sach, vd "lap trinh"
+     * @param limit So sach toi da tra ve (0 = lay het)
+     * @param totalMatches Neu khac nullptr: nhan tong so sach khop (co the lon hon limit)
+     * @return Danh sach sach khop, lay tu cay AVL theo ISBN
+     */
+    vector<Book> searchByTitlePrefix(const string& prefix, size_t limit = 0,
+                                     size_t* totalMatches = nullptr) const;
+
+    // Truy cap chi muc Trie (phuc vu demo in cay va kiem thu)
+    const BookTrie& getTitleTrie() const { return titleTrie; }
+
+    /**
      * @brief Hiển thị toàn bộ sách theo thứ tự ISBN (duyệt In-order AVL)
      */
     void displayBooksByISBN() const;
@@ -126,6 +141,7 @@ public:
 private:
     AVLTree avlTree; // Cấu trúc chính: AVL quản lý theo ISBN
     BSTree bstTree;  // Cấu trúc phụ: BST sắp xếp danh mục theo Tên
+    BookTrie titleTrie; // (Tuan 8) Chi muc Trie: ten sach -> ISBN, tim theo tien to
     ReaderHashTable readerTable;
     BorrowLinkedList borrowRecords;
     TransactionArray transactionHistory;
@@ -143,6 +159,9 @@ private:
     void handleReturnBook();
     void displayBorrowRecords(bool activeOnly) const;
     void handleBookRecommendations(bool useDFS);
+    void handlePrefixSearch();      // (Tuan 8) menu 17: autocomplete bang Trie
+    void handleTrieBenchmark();     // (Tuan 8) menu 18: so sanh Trie va tim tuan tu
+    void handlePerformanceReport(); // (Tuan 9) menu 19: bang so sanh AVL/BST, Hash, Trie
 
     // Các hàm phục vụ Console UI
     void showMenu() const;

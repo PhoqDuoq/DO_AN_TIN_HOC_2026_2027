@@ -29,6 +29,7 @@ CORE_SRC = $(SRC_DIR)/models/Book.cpp \
            $(SRC_DIR)/datastructures/AVLTree.cpp \
            $(SRC_DIR)/datastructures/BSTree.cpp \
            $(SRC_DIR)/datastructures/BookGraph.cpp \
+		   $(SRC_DIR)/datastructures/BookTrie.cpp \
            $(SRC_DIR)/datastructures/BorrowLinkedList.cpp \
            $(SRC_DIR)/datastructures/TransactionArray.cpp \
            $(SRC_DIR)/datastructures/ReaderHashTable.cpp \
