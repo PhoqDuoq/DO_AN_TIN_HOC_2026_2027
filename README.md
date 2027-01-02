@@ -9,4 +9,4 @@
 | **7** | [x] Graph danh sách kề &nbsp; [x] BFS/DFS gợi ý sách &nbsp; [x] Thống kê top 10 sách/độc giả | Hoàn thành |
 | **8** | [x] Cấu trúc dữ liệu Trie &nbsp; [x] Tích hợp hệ thống &nbsp; [x] Demo |  Hoàn thành |
 | **9** | [x] Unit test toàn diện &nbsp; [x] Bảng so sánh CTDL &nbsp; [x] User manual |  Hoàn thành |
-| **10**| [ ] Báo cáo  &nbsp; [ ] Video demo &nbsp; [ ] Slide &nbsp; [ ] Nộp + Ký  | 
+| **10**| [x] Báo cáo  &nbsp; [x] Video demo &nbsp; [x] Slide &nbsp; [x] Nộp + Ký  |  Hoàn thành |
