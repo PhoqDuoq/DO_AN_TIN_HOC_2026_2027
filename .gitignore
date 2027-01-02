@@ -1,15 +1,33 @@
-library
-run_tests
-*.exe
+# Build and compiled files
+bin/
+build/
+out/
+dist/
+cmake-build-*/
 *.o
-data/*.dat
-data/*.bad
-data/*.tmp
-data/log.txt
-data/backup/*
-!data/backup/.gitkeep
-tests/*.dat
-tests/*.txt
+*.obj
+*.exe
+*.out
+*.app
+*.dll
+*.so
+*.dylib
 
-# Cau hinh rieng cua tung may (VS Code)
+# IDE and Editor files
 .vscode/
+.vs/
+.idea/
+*.suo
+*.user
+*.userosv
+*.sln.docstates
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
